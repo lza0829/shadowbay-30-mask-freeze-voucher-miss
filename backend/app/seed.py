@@ -27,10 +27,41 @@ STUBS = [
 建表 = """
 CREATE TABLE IF NOT EXISTS 掩码冻结凭证表 (
   编号 INTEGER PRIMARY KEY AUTOINCREMENT,
-  设备键 TEXT, 掩码版本 TEXT, 字段哈希 TEXT, 解冻票 TEXT, 状态 TEXT,
-  时刻 TEXT NOT NULL DEFAULT '',
-  载荷 TEXT NOT NULL DEFAULT '{}'
+  设备键 TEXT NOT NULL DEFAULT '',
+  掩码版本 INTEGER NOT NULL DEFAULT 0,
+  模式 TEXT NOT NULL DEFAULT '',
+  字段 TEXT NOT NULL DEFAULT '[]',
+  字段哈希 TEXT NOT NULL DEFAULT '',
+  冻结时 TEXT NOT NULL DEFAULT '',
+  状态 TEXT NOT NULL DEFAULT '冻结',
+  来源 TEXT NOT NULL DEFAULT '',
+  消化时 TEXT NOT NULL DEFAULT '',
+  解冻票 TEXT NOT NULL DEFAULT '',
+  说明 TEXT NOT NULL DEFAULT '',
+  空集语义 TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS 解冻票表 (
+  票号 TEXT PRIMARY KEY,
+  设备键 TEXT NOT NULL,
+  掩码版本 INTEGER NOT NULL,
+  字段哈希 TEXT NOT NULL,
+  状态 TEXT NOT NULL DEFAULT '未用',
+  开票时 TEXT NOT NULL,
+  用时 TEXT NOT NULL DEFAULT '',
+  用途 TEXT NOT NULL DEFAULT '证据重钉'
+);
+CREATE TABLE IF NOT EXISTS 掩码冻结事件表 (
+  编号 INTEGER PRIMARY KEY AUTOINCREMENT,
+  设备键 TEXT NOT NULL DEFAULT '',
+  事件 TEXT NOT NULL DEFAULT '',
+  掩码版本 INTEGER NOT NULL DEFAULT 0,
+  对齐态 TEXT NOT NULL DEFAULT '',
+  版本已升 INTEGER NOT NULL DEFAULT 0,
+  对齐已重算 INTEGER NOT NULL DEFAULT 0,
+  时刻 TEXT NOT NULL DEFAULT '',
+  说明 TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS 掩码冻结凭证_设备键 ON 掩码冻结凭证表(设备键, 状态);
 
 CREATE TABLE IF NOT EXISTS 设备册 (
   设备键 TEXT PRIMARY KEY,
@@ -118,8 +149,29 @@ def 初始化库() -> None:
     for 列名, 声明 in 补列.items():
         if 列名 not in 列们:
             c.execute(f"ALTER TABLE 影子台 ADD COLUMN {列名} {声明}")
+    冻列们 = {r["name"] for r in c.execute("PRAGMA table_info(掩码冻结凭证表)").fetchall()}
+    冻补列 = {
+        "设备键": "TEXT NOT NULL DEFAULT ''",
+        "掩码版本": "INTEGER NOT NULL DEFAULT 0",
+        "模式": "TEXT NOT NULL DEFAULT ''",
+        "字段": "TEXT NOT NULL DEFAULT '[]'",
+        "字段哈希": "TEXT NOT NULL DEFAULT ''",
+        "冻结时": "TEXT NOT NULL DEFAULT ''",
+        "状态": "TEXT NOT NULL DEFAULT '冻结'",
+        "来源": "TEXT NOT NULL DEFAULT ''",
+        "消化时": "TEXT NOT NULL DEFAULT ''",
+        "解冻票": "TEXT NOT NULL DEFAULT ''",
+        "说明": "TEXT NOT NULL DEFAULT ''",
+        "空集语义": "TEXT NOT NULL DEFAULT ''",
+    }
+    for 列名, 声明 in 冻补列.items():
+        if 列名 not in 冻列们:
+            c.execute(f"ALTER TABLE 掩码冻结凭证表 ADD COLUMN {列名} {声明}")
     c.execute("DELETE FROM 空桩")
     c.executemany("INSERT INTO 空桩(名, 状态) VALUES (?, ?)", [(s, "空桩") for s in STUBS])
+    from app.modules import 掩码冻结凭证 as _bf
+
+    _bf.初始化(c)
     c.commit()
     c.close()
 

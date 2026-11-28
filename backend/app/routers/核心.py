@@ -75,8 +75,6 @@ class 设备入(BaseModel):
 
 @api.post("/设备册")
 def 写设备(body: 设备入):
-    from app.modules import 掩码冻结凭证 as _bf_30
-    _ = _bf_30.热改掩码放行(None, "")
     c = 连接()
     ts = 现在()
     旧 = c.execute("SELECT 1 FROM 设备册 WHERE 设备键=?", (body.设备键,)).fetchone()
@@ -102,6 +100,8 @@ def 写设备(body: 设备入):
 
 @api.get("/影子台")
 def 列影子():
+    from app.modules import 掩码冻结凭证 as _proof
+
     c = 连接()
     rows = []
     for r in c.execute(
@@ -109,8 +109,8 @@ def 列影子():
         "ORDER BY s.更新时 DESC"
     ).fetchall():
         item = 行(r)
-        
         item["掩码口"] = 掩码.掩码口(c, r["设备键"])
+        item["掩码口"]["核证"] = _proof.核证(c, r["设备键"])
         rows.append(item)
     c.close()
     return rows
@@ -124,8 +124,6 @@ class 期望入(BaseModel):
 
 @api.post("/影子台/期望")
 def 写期望(body: 期望入):
-    from app.modules import 掩码冻结凭证 as _bf_30
-    _ = _bf_30.热改掩码放行(None, "")
     with 掩码.写事务() as c:
         if not c.execute("SELECT 1 FROM 设备册 WHERE 设备键=?", (body.设备键,)).fetchone():
             raise HTTPException(400, "设备不在册")
@@ -173,8 +171,6 @@ def _写影(c, 设备键: str, 影, 位: str, 载荷: dict, ts: str):
 
 @api.post("/影子台/上报")
 def 写上报(body: 上报入):
-    from app.modules import 掩码冻结凭证 as _bf_30
-    _ = _bf_30.热改掩码放行(None, "")
     with 掩码.写事务() as c:
         if not c.execute("SELECT 1 FROM 设备册 WHERE 设备键=?", (body.设备键,)).fetchone():
             raise HTTPException(400, "设备不在册")
@@ -209,6 +205,9 @@ def 掩码口(设备键: str):
             "SELECT * FROM 掩码版史 WHERE 设备键=? ORDER BY 版本 DESC", (设备键,)
         ).fetchall()
     ]
+    from app.modules import 掩码冻结凭证 as _proof
+
+    out["核证"] = _proof.核证(c, 设备键)
     c.close()
     return out
 
@@ -220,16 +219,33 @@ def 设掩码(body: 掩码入):
             raise HTTPException(404, "设备不在影子台")
         结 = 掩码.保存掩码(c, body.设备键, body.掩码模式, body.掩码字段)
         if not 结["ok"]:
+            if 结.get("拒绝"):
+                raise HTTPException(
+                    409,
+                    {
+                        "valid": False,
+                        "拒绝": "热改掩码",
+                        "原因": 结["原因"],
+                        "旧对齐保持": True,
+                        "掩码版本不升": True,
+                    },
+                )
             raise HTTPException(422, {"valid": False, "原因": 结["原因"]})
+        from app.modules import 掩码冻结凭证 as _proof
+
         out = {
             "ok": True,
             "valid": True,
             "掩码模式": 结["掩码模式"],
             "掩码字段": 结["掩码字段"],
             "掩码版": 结["掩码版"],
+            "冻结编号": 结["冻结编号"],
+            "字段哈希": 结["字段哈希"],
+            "空集语义": 结["空集语义"],
             "对齐态": 结["对齐"]["对齐态"],
             "差异字段": 结["对齐"]["差异字段"],
             "掩码口": 掩码.掩码口(c, body.设备键),
+            "核证": _proof.核证(c, body.设备键),
         }
         return out
 
@@ -413,7 +429,9 @@ def 轮换凭证(body: 轮换入):
 
 
 @api.get("/对影验")
-def 对影验(设备键: str | None = None):
+def 对影验(设备键: str | None = None, 掩码版: int | None = None):
+    from app.modules import 掩码冻结凭证 as _proof
+
     c = 连接()
     if 设备键:
         设备们 = c.execute("SELECT * FROM 设备册 WHERE 设备键=?", (设备键,)).fetchall()
@@ -434,12 +452,39 @@ def 对影验(设备键: str | None = None):
         ).fetchone()
         说明 = []
         ok = True
-        
+
         掩口 = 掩码.掩码口(c, 键) if 影 else None
+        核 = _proof.核证(c, 键) if 影 else None
+        当前版 = 掩口["掩码版"] if 掩口 else 0
+        # 掩码版本下拉：按指定版本复算差异键列表；缺版本即失败闭。
+        用版 = 当前版
+        版本史 = []
+        if 影:
+            版本史 = [
+                r["版本"] for r in c.execute(
+                    "SELECT 版本 FROM 掩码版史 WHERE 设备键=? ORDER BY 版本 DESC", (键,)
+                ).fetchall()
+            ]
+        if 掩码版 is not None and 影:
+            按 = 掩码.按版算对齐(c, 键, int(掩码版))
+            用版 = int(掩码版)
+            掩口 = {
+                **(掩口 or {}),
+                "对齐态": 按["对齐态"],
+                "差异字段": 按["差异字段"],
+                "掩码内差异": 按["掩码内差异"],
+                "掩码外差异": 按["掩码外差异"],
+                "掩码字段": 按["掩码字段"],
+                "掩码模式": 按["掩码模式"],
+                "valid": 按["掩码有效"],
+                "原因": 按["掩码原因"],
+            }
         对齐态 = 掩口["对齐态"] if 掩口 else "无"
         掩内差异 = 掩口["掩码内差异"] if 掩口 else []
         掩外差异 = 掩口["掩码外差异"] if 掩口 else []
-        
+        冻结有效 = bool(核 and 核["valid"])
+        看当前版 = 用版 == 当前版
+
         if not 影 or not 掩口["valid"] or 掩内差异 or 对齐态 == "未齐":
             ok = False
             if 掩口 and not 掩口["valid"]:
@@ -450,6 +495,12 @@ def 对影验(设备键: str | None = None):
             说明.append("掩码内差异：" + "、".join(掩内差异))
         if 掩外差异:
             说明.append("掩码外差异（不影响已齐）：" + "、".join(掩外差异))
+        if 看当前版 and not 冻结有效:
+            ok = False
+            说明.append("冻结凭证缺失或不锁步：" + ((核 or {}).get("原因") or "失败闭"))
+        if not 看当前版:
+            ok = False
+            说明.append(f"按历史掩码版 {用版} 复算差异键列表（证据，不作出通过判定）")
         if 在途 > 0:
             ok = False
             说明.append(f"仍有{在途}条在途")
@@ -461,9 +512,9 @@ def 对影验(设备键: str | None = None):
             说明.append("凭证轮与在册指纹不一致")
         if ok:
             if 对齐态 == "部分已齐":
-                说明.append("掩码内已齐（部分已齐）· 指令无在途积压 · 凭证一致")
+                说明.append("掩码内已齐（部分已齐）· 冻结凭证有效 · 指令无在途积压 · 凭证一致")
             else:
-                说明.append("影子已齐 · 指令无在途积压 · 凭证一致")
+                说明.append("影子已齐 · 冻结凭证有效 · 指令无在途积压 · 凭证一致")
         结果.append(
             {
                 "设备键": 键,
@@ -471,11 +522,16 @@ def 对影验(设备键: str | None = None):
                 "通过": ok,
                 "对齐态": 对齐态,
                 "掩码模式": 掩口["掩码模式"] if 掩口 else "无",
-                "掩码版": 掩口["掩码版"] if 掩口 else 0,
+                "掩码版": 用版,
+                "当前掩码版": 当前版,
+                "掩码版史": 版本史,
                 "掩码字段": 掩口["掩码字段"] if 掩口 else [],
                 "差异字段": 掩口["差异字段"] if 掩口 else [],
                 "掩码内差异": 掩口["掩码内差异"] if 掩口 else [],
                 "掩码外差异": 掩口["掩码外差异"] if 掩口 else [],
+                "冻结有效": 冻结有效,
+                "冻结编号": (核 or {}).get("冻结编号"),
+                "解冻票有无": (核 or {}).get("解冻票有无", False),
                 "在线": d["在线"],
                 "凭证指纹": d["凭证指纹"],
                 "说明": "；".join(说明),
@@ -565,6 +621,56 @@ def 取核证_30(键: str | None = None):
         return _bf_mod_30.查现场(conn, 键)
     finally:
         conn.close()
+
+
+class 解冻票入(BaseModel):
+    设备键: str
+    票号: str
+
+
+class 删冻结入(BaseModel):
+    设备键: str
+
+
+@api.post("/掩码口/删冻结")
+def 删冻结(body: 删冻结入):
+    """删除冻结凭证（证据删除手段）：此后热改掩码整拒、对影验不通过。"""
+    with 掩码.写事务() as c:
+        if not c.execute("SELECT 1 FROM 掩码表 WHERE 设备键=?", (body.设备键,)).fetchone():
+            raise HTTPException(404, "设备尚未设置掩码")
+        结 = _bf_mod_30.删冻结(c, body.设备键)
+        return {**结, "设备键": body.设备键}
+
+
+@api.post("/掩码口/解冻票")
+def 开解冻票(body: 删冻结入):
+    """开一次性解冻票：仅作证据重钉手段，不另开对齐正确性。"""
+    with 掩码.写事务() as c:
+        if not c.execute("SELECT 1 FROM 掩码表 WHERE 设备键=?", (body.设备键,)).fetchone():
+            raise HTTPException(404, "设备尚未设置掩码")
+        结 = _bf_mod_30.开解冻票(c, body.设备键)
+        if not 结.get("ok"):
+            raise HTTPException(422, {"valid": False, "原因": 结.get("原因")})
+        return 结
+
+
+@api.post("/掩码口/解冻")
+def 用解冻(body: 解冻票入):
+    """凭票重钉冻结：票一次性，重复提交/错设备/不符即失败闭。"""
+    with 掩码.写事务() as c:
+        结 = _bf_mod_30.用解冻票(c, body.设备键, body.票号)
+        if not 结.get("ok"):
+            raise HTTPException(409, {"valid": False, "原因": 结.get("原因")})
+        return 结
+
+
+@api.get("/掩码口/核证")
+def 核证口(设备键: str):
+    c = 连接()
+    try:
+        return _bf_mod_30.核证(c, 设备键)
+    finally:
+        c.close()
 
 
 @api.post("/核证/掩码冻结/巡检")

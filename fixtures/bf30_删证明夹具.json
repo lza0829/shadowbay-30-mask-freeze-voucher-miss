@@ -97,5 +97,8 @@
       "i": 19,
       "w": 133
     }
-  ]
+  ],
+  "expect_kind": "mask-freeze-voucher",
+  "expect": "hot_edit_denied_when_frozen_missing",
+  "证据臂": "冻结凭证表臂"
 }

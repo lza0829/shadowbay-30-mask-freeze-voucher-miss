@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app  
 from app.modules import 影子部分对齐 as 掩码  
+from app.db import 库路径 as _库路径
 
 键 = "dev-bay-01"
 期望 = {"mode": "edge", "interval_sec": 30, "relay": "on"}
@@ -32,15 +33,24 @@ def 客():
     with TestClient(app) as c:
         yield c
         
-        库 = 数据目录 + "/影湾.db"
+        库 = str(_库路径)
         if os.path.exists(库):
             import sqlite3
 
             s = sqlite3.connect(库)
-            s.execute("DELETE FROM 影子台")
-            s.execute("DELETE FROM 掩码表")
-            s.execute("DELETE FROM 掩码版史")
-            s.execute("DELETE FROM 设备册")
+            for _t in (
+                "影子台",
+                "掩码表",
+                "掩码版史",
+                "设备册",
+                "掩码冻结凭证表",
+                "解冻票表",
+                "掩码冻结事件表",
+            ):
+                try:
+                    s.execute(f"DELETE FROM {_t}")
+                except sqlite3.OperationalError:
+                    pass
             s.commit()
             s.close()
 

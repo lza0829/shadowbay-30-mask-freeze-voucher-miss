@@ -44,9 +44,29 @@ export default function 影子台() {
       .filter(Boolean);
     post("/掩码口", { 设备键: 选, 掩码模式: 模式, 掩码字段: 字段 })
       .then((x) => {
-        setMsg(`掩码版 ${x.掩码版} · 即时重算：${x.对齐态}`);
+        setMsg(`掩码版 ${x.掩码版} · 冻结 #${x.冻结编号} · 即时重算：${x.对齐态}`);
         return 刷();
       })
+      .catch((e) => setMsg(String(e).slice(0, 240)));
+  };
+
+  const 删冻结 = () => {
+    post("/掩码口/删冻结", { 设备键: 选 })
+      .then((x) => {
+        setMsg(`已删冻结 ${x.删除数} 行：此后热改整拒，旧对齐保持`);
+        return 刷();
+      })
+      .catch((e) => setMsg(String(e).slice(0, 240)));
+  };
+
+  const 重钉 = () => {
+    post("/掩码口/解冻票", { 设备键: 选 })
+      .then((t) =>
+        post("/掩码口/解冻", { 设备键: 选, 票号: t.票号 }).then(() => {
+          setMsg(`解冻票 ${t.票号} 已重钉冻结（一次性）`);
+          return 刷();
+        })
+      )
       .catch((e) => setMsg(String(e).slice(0, 240)));
   };
 
@@ -97,17 +117,32 @@ export default function 影子台() {
         <button className="主钮" onClick={存掩码}>
           保存掩码版本
         </button>
+        <button className="铜钮" onClick={删冻结} title="删除冻结凭证后热改整拒，旧对齐保持">
+          删冻结
+        </button>
+        <button className="铜钮" onClick={重钉} title="开一次性解冻票并重钉冻结，仅作证据重钉">
+          解冻重钉
+        </button>
       </div>
 
       {口 && (
         <div className="带条">
           <div className="带项">
-            <b className={口.valid ? "好" : "坏"}>{口.valid ? "valid" : "invalid"}</b>
-            <span>掩码{口.valid ? "" : " · " + (口.原因 || "失败闭")}</span>
-          </div>
-          <div className="带项">
             <b>{口.掩码版}</b>
             <span>掩码版</span>
+          </div>
+          <div className="带项">
+            <b className={口.核证?.valid ? "好" : "坏"}>
+              {口.核证?.冻结编号 != null ? `#${口.核证.冻结编号}` : "—"}
+            </b>
+            <span>
+              冻结凭证主键 · 版本 {口.核证?.冻结版本 ?? "—"} · 票{" "}
+              {口.核证?.解冻票有无 ? "有" : "无"} · {口.核证?.valid ? "valid" : "失败闭"}
+            </span>
+          </div>
+          <div className="带项">
+            <b className={口.valid ? "好" : "坏"}>{口.valid ? "valid" : "invalid"}</b>
+            <span>掩码{口.valid ? "" : " · " + (口.原因 || "失败闭")}</span>
           </div>
           <div className="带项">
             <b className={态色(口.对齐态)}>{口.对齐态}</b>
@@ -179,6 +214,7 @@ export default function 影子台() {
             <th>设备</th>
             <th>对齐</th>
             <th>掩码版</th>
+            <th>冻结凭证</th>
             <th>期望版</th>
             <th>上报版</th>
             <th>掩码</th>
@@ -195,6 +231,9 @@ export default function 影子台() {
               </td>
               <td className={态色(r.掩码口?.对齐态)}>{r.掩码口?.对齐态 || r.对齐态}</td>
               <td>{r.掩码口?.掩码版 ?? 0}</td>
+              <td className={r.掩码口?.核证?.valid ? "好" : "坏"}>
+                {r.掩码口?.核证?.冻结编号 != null ? `#${r.掩码口.核证.冻结编号}` : "—"}
+              </td>
               <td>{r.期望版}</td>
               <td>{r.上报版}</td>
               <td className="淡">{(r.掩码口?.掩码字段 || []).join(", ") || "—"}</td>
